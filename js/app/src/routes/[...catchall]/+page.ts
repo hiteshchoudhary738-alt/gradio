@@ -6,7 +6,10 @@ import { apply_run_history_replay, Client } from "@gradio/client";
 import type { Config } from "@gradio/client";
 import { MISSING_CREDENTIALS_MSG } from "@gradio/client";
 import { setupi18n } from "@gradio/core";
-import { get_current_page } from "$lib/page_utils.js";
+import {
+	get_current_page,
+	resolve_mounted_pathname
+} from "$lib/page_utils.js";
 
 export let ssr = true;
 
@@ -35,7 +38,10 @@ export async function load({
 			? new URL(mount_path || "/", root_url).href
 			: server;
 	const deepLink = url.searchParams.get("deep_link");
-	const currentPage = get_current_page(url.pathname, root_url);
+	const effective_pathname = browser
+		? url.pathname
+		: resolve_mounted_pathname(url.pathname, mount_path);
+	const currentPage = get_current_page(effective_pathname, root_url);
 	const headers = new Headers();
 	if (!browser) {
 		headers.append("x-gradio-server", root_url);
@@ -158,7 +164,10 @@ export async function load({
 		throw new Error("No config found");
 	}
 
-	let page_config = app.get_url_config(url.toString());
+	const config_url = browser
+		? url.toString()
+		: new URL(effective_pathname, root_url).href;
+	let page_config = app.get_url_config(config_url);
 
 	if (browser) {
 		apply_run_history_replay(page_config);

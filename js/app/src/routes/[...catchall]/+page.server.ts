@@ -1,5 +1,8 @@
 import { dev } from "$app/environment";
-import { get_current_page } from "$lib/page_utils.js";
+import {
+	get_current_page,
+	resolve_mounted_pathname
+} from "$lib/page_utils.js";
 
 export async function load({
 	request,
@@ -28,8 +31,12 @@ export async function load({
 		request.headers.get("x-gradio-original-url") || server
 	).origin;
 	const cookie = request.headers.get("cookie");
-	const current_page = get_current_page(
+	const effective_pathname = resolve_mounted_pathname(
 		url.pathname,
+		mount_path
+	);
+	const current_page = get_current_page(
+		effective_pathname,
 		new URL(mount_path, real_url).href
 	);
 

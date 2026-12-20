@@ -39,6 +39,7 @@ def start_node_server(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    mounted_app: bool = False,
 ) -> tuple[str | None, subprocess.Popen[bytes] | None, int | None]:
     """Launches the Node SSR server as a front proxy.
 
@@ -82,6 +83,7 @@ def start_node_server(
         static_worker_ports=static_worker_ports or [],
         debug=debug,
         on_shutdown=on_shutdown,
+        mounted_app=mounted_app,
     )
 
     return server_name, node_process, node_port
@@ -100,6 +102,7 @@ def start_node_process(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    mounted_app: bool = False,
 ) -> tuple[subprocess.Popen[bytes] | None, int | None]:
     if GRADIO_LOCAL_DEV_MODE:
         return None, 9876
@@ -144,6 +147,10 @@ def start_node_process(
                 )
             else:
                 env.pop("GRADIO_STATIC_WORKER_PORTS", None)
+            if mounted_app:
+                env["GRADIO_MOUNTED_APP"] = "1"
+            else:
+                env.pop("GRADIO_MOUNTED_APP", None)
 
             register_file = str(
                 Path(__file__).parent.joinpath("templates", "register.mjs")
