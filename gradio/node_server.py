@@ -42,6 +42,8 @@ def start_node_server(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    mounted_app: bool = False,
+    current_app_id: Callable[[], int] | None = None,
 ) -> tuple[str | None, subprocess.Popen[bytes] | None, int | None]:
     """Launches the Node SSR server as a front proxy.
 
@@ -78,15 +80,17 @@ def start_node_server(
     )
 
     node_process, node_port = start_node_process(
-        node_path=node_path or os.getenv("GRADIO_NODE_PATH"),
-        server_name=host,
-        server_ports=server_ports,
-        python_port=python_port,
-        python_host=python_host or "127.0.0.1",
-        static_worker_ports=static_worker_ports or [],
-        debug=debug,
-        on_shutdown=on_shutdown,
-    )
+    node_path=node_path or os.getenv("GRADIO_NODE_PATH"),
+    server_name=host,
+    server_ports=server_ports,
+    python_port=python_port,
+    python_host=python_host or "127.0.0.1",
+    static_worker_ports=static_worker_ports or [],
+    debug=debug,
+    on_shutdown=on_shutdown,
+    mounted_app=mounted_app,
+    current_app_id=current_app_id,
+)
 
     return server_name, node_process, node_port
 
@@ -104,6 +108,8 @@ def start_node_process(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    mounted_app: bool = False,
+    current_app_id: Callable[[], int] | None = None,
 ) -> tuple[subprocess.Popen[bytes] | None, int | None]:
     if GRADIO_LOCAL_DEV_MODE:
         return None, 9876
