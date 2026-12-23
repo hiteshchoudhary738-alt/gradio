@@ -34,7 +34,7 @@ import anyio
 import fastapi
 import httpx
 import markupsafe
-import orjson
+import meteorjson
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -99,6 +99,7 @@ from gradio.helpers import special_args
 from gradio.i18n import I18n
 from gradio.node_server import (
     start_node_server,
+    stop_node_process,
 )
 from gradio.oauth import attach_oauth
 from gradio.route_utils import (  # noqa: F401
@@ -190,9 +191,9 @@ class ORJSONResponse(JSONResponse):
 
     @staticmethod
     def _render(content: Any) -> bytes:
-        return orjson.dumps(
+        return meteorjson.dumps(
             content,
-            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_PASSTHROUGH_DATETIME,
+            option=meteorjson.OPT_SERIALIZE_NUMPY | meteorjson.OPT_PASSTHROUGH_DATETIME,
             default=ORJSONResponse.default,
         )
 
@@ -239,6 +240,94 @@ class App(FastAPI):
     """
 
     app_port = None
+    client = httpx.AsyncClient(trust_env=False)
+
+    @staticmethod
+    def _strip_mount_prefix(
+        request: fastapi.Request, fallback_mount_path: str = ""
+    ) -> str:
+        raw_path = request.scope.get("path") or "/"
+        mount_prefix = (
+            request.scope.get("root_path") or fallback_mount_path or ""
+        ).rstrip("/")
+        if mount_prefix and (
+            raw_path == mount_prefix or raw_path.startswith(f"{mount_prefix}/")
+        ):
+            return raw_path[len(mount_prefix) :] or "/"
+        return raw_path
+
+    @staticmethod
+    async def proxy_to_node(
+        request: fastapi.Request,
+        app: App,
+        node_host: str,
+        node_port: int,
+        mounted_path: str = "/",
+        subpath: str | None = None,
+    ) -> Response:
+        """Proxy an SSR page or SvelteKit asset request to the local Node SSR server."""
+        if subpath is None:
+            subpath = App._strip_mount_prefix(request, mounted_path)
+        target_path = subpath
+        if request.url.query:
+            target_path = f"{subpath}?{request.url.query}"
+
+        connect_host = (
+            "127.0.0.1" if node_host in ("0.0.0.0", "::", "") else node_host
+        )
+        url = f"http://{connect_host}:{node_port}{target_path}"
+
+        blocks = app.get_blocks()
+        root_url = route_utils.get_root_url(
+            request=request,
+            route_path=subpath,
+            root_path=app.root_path
+            or request.scope.get("root_path")
+            or blocks.custom_mount_path
+            or mounted_path,
+        )
+        effective_mount_path = httpx.URL(root_url).path or "/"
+
+        local_host = request.url.hostname or "127.0.0.1"
+        if local_host in ("0.0.0.0", "::"):
+            local_host = "127.0.0.1"
+        python_port = request.url.port or (
+            443 if request.url.scheme == "https" else 80
+        )
+        local_netloc = (
+            f"{local_host}:{request.url.port}" if request.url.port else local_host
+        )
+        mount_suffix = (
+            "" if effective_mount_path == "/" else effective_mount_path.rstrip("/")
+        )
+        server_url = f"{request.url.scheme}://{local_netloc}{mount_suffix}"
+
+        headers = {
+            k: v for k, v in request.headers.items() if k.lower() != "host"
+        }
+        headers["x-gradio-server"] = server_url
+        headers["x-gradio-port"] = str(python_port)
+        headers["x-gradio-mounted-path"] = effective_mount_path
+        headers["x-gradio-original-url"] = root_url
+
+        if os.getenv("GRADIO_LOCAL_DEV_MODE"):
+            headers["x-gradio-local-dev-mode"] = "1"
+
+        body = await request.body()
+        new_request = App.client.build_request(
+            request.method,
+            httpx.URL(url),
+            headers=headers,
+            content=body if body else None,
+        )
+        node_response = await App.client.send(new_request, stream=True)
+
+        return StreamingResponse(
+            node_response.aiter_raw(),
+            status_code=node_response.status_code,
+            headers=node_response.headers,
+            background=BackgroundTask(node_response.aclose),
+        )
 
     def __init__(
         self,
@@ -438,9 +527,46 @@ class App(FastAPI):
             excluded_handlers=[mcp_subpath],
         )
 
-        # Note: In the current architecture, Node is the front proxy and
-        # routes requests to Python. The old conditional_routing_middleware
-        # that proxied Python -> Node is no longer needed.
+        # In standalone mode, Node is the front proxy and routes requests to Python.
+        # When mounted inside an existing FastAPI app via mount_gradio_app(), the
+        # parent FastAPI app owns the public port, so Python proxies non-internal
+        # SSR routes and SvelteKit assets to the local Node SSR server.
+        if (
+            getattr(blocks, "ssr_mode", False)
+            and getattr(blocks, "custom_mount_path", None) is not None
+        ):
+
+            @app.middleware("http")
+            async def conditional_routing_middleware(
+                request: fastapi.Request, call_next
+            ):
+                blocks = app.get_blocks()
+                subpath = App._strip_mount_prefix(
+                    request, blocks.custom_mount_path or ""
+                )
+                is_internal = any(
+                    subpath == f"/{route}" or subpath.startswith(f"/{route}/")
+                    for route in INTERNAL_ROUTES
+                )
+                if (
+                    getattr(blocks, "node_process", None) is not None
+                    and blocks.node_port is not None
+                    and not is_internal
+                ):
+                    try:
+                        return await App.proxy_to_node(
+                            request,
+                            app,
+                            blocks.node_server_name or "127.0.0.1",
+                            blocks.node_port,
+                            blocks.custom_mount_path or "/",
+                            subpath=subpath,
+                        )
+                    except Exception as e:
+                        warnings.warn(
+                            f"Failed to proxy SSR request to Node server: {e}"
+                        )
+                return await call_next(request)
 
         @router.get("/user")
         @router.get("/user/")
@@ -642,13 +768,13 @@ class App(FastAPI):
                         UserProvidedPath(f"{deep_link}/state.json"),
                     )
                 )
-                components = orjson.loads(path.read_bytes())
+                components = meteorjson.loads(path.read_bytes())
             except fastapi.HTTPException as err:
                 # 403/404 only mean the link names no readable file.
                 if err.status_code not in (403, 404):
                     raise
                 return None, "invalid"
-            except (OSError, orjson.JSONDecodeError):
+            except (OSError, meteorjson.JSONDecodeError):
                 return None, "invalid"
             if page is not None:
                 components = [
@@ -888,9 +1014,10 @@ class App(FastAPI):
                     utils.safe_deepcopy(c)
                     for c in app.state_holder[session_hash].components
                 ]
-                components_json = orjson.dumps(
+                components_json = meteorjson.dumps(
                     components,
-                    option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_PASSTHROUGH_DATETIME,
+                    option=meteorjson.OPT_SERIALIZE_NUMPY
+                    | meteorjson.OPT_PASSTHROUGH_DATETIME,
                     default=str,
                 )
                 deep_link = route_utils.create_url_safe_hash(components_json)
@@ -1830,7 +1957,7 @@ class App(FastAPI):
             session_hash: str,
         ):
             def process_msg(message: EventMessage) -> str:
-                return f"data: {orjson.dumps(message.model_dump(), default=str).decode('utf-8')}\n\n"
+                return f"data: {meteorjson.dumps(message.model_dump(), default=str).decode('utf-8')}\n\n"
 
             return await queue_data_helper(request, session_hash, process_msg)
 
@@ -2988,6 +3115,7 @@ def mount_gradio_app(
                 server_name=blocks.node_server_name,
                 server_port=blocks.node_port,
                 node_path=blocks.node_path,
+                mounted_app=True,
             )
         )
     blocks.theme = utils.get_theme(theme)
@@ -3011,13 +3139,18 @@ def mount_gradio_app(
 
     @contextlib.asynccontextmanager
     async def new_lifespan(app: FastAPI):
-        async with old_lifespan(
-            app
-        ) as state:  # Insert the startup events inside the FastAPI context manager
-            async with gradio_app.router.lifespan_context(gradio_app):
-                gradio_app.get_blocks().run_startup_events()
-                await gradio_app.get_blocks().run_extra_startup_events()
-                yield state
+        try:
+            async with old_lifespan(
+                app
+            ) as state:  # Insert the startup events inside the FastAPI context manager
+                async with gradio_app.router.lifespan_context(gradio_app):
+                    gradio_app.get_blocks().run_startup_events()
+                    await gradio_app.get_blocks().run_extra_startup_events()
+                    yield state
+        finally:
+            if getattr(blocks, "node_process", None) is not None:
+                stop_node_process(blocks.node_process)
+                blocks.node_process = None
 
     app.router.lifespan_context = new_lifespan  # type: ignore
 

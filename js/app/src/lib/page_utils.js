@@ -1,4 +1,24 @@
 /**
+ * Prepend `mount_path` to `pathname` when the server received a stripped subpath.
+ *
+ * @param {string} pathname
+ * @param {string} mount_path
+ * @returns {string}
+ */
+export function resolve_mounted_pathname(pathname, mount_path) {
+	const normalized = (mount_path || "/").replace(/\/+$/, "");
+	if (
+		normalized &&
+		normalized !== "/" &&
+		pathname !== normalized &&
+		!pathname.startsWith(`${normalized}/`)
+	) {
+		return `${normalized}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
+	}
+	return pathname;
+}
+
+/**
  * Return the Gradio page path represented by a request URL.
  *
  * @param {string} pathname
