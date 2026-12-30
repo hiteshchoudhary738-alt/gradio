@@ -375,7 +375,7 @@
 	// });
 	let config = $derived(data.config);
 	let root = $derived.by(() => {
-		if (!browser) return config.root;
+		if (!browser) return (config.root || "").replace(/\/$/, "");
 		const current_url = new URL(window.location.toString());
 		const root_url = new URL(config.root, current_url);
 
@@ -413,6 +413,7 @@
 </script>
 
 <svelte:head>
+	<link rel="icon" href={root + "/favicon.ico"} />
 	<link rel="stylesheet" href={root + "/theme.css?v=" + config?.theme_hash} />
 	{#if config?.stylesheets}
 		{#each config.stylesheets as stylesheet}
@@ -421,7 +422,7 @@
 			{/if}
 		{/each}
 	{/if}
-	<link rel="manifest" href="/manifest.json" />
+	<link rel="manifest" href={root + "/manifest.json"} />
 </svelte:head>
 
 <Embed

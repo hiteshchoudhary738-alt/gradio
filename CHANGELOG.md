@@ -1,5 +1,20 @@
 # gradio
 
+## 6.34.0
+
+### Features
+
+- [#14156](https://github.com/gradio-app/gradio/pull/14156) [`64b8481`](https://github.com/gradio-app/gradio/commit/64b8481e7a1881d293fb8a76f3442205ba045e89) - Require safehttpx 0.1.9 and cap the workflow media download while reading.  Thanks @abidlabs!
+
+## 6.33.1
+
+### Fixes
+
+- [#14135](https://github.com/gradio-app/gradio/pull/14135) [`92880c7`](https://github.com/gradio-app/gradio/commit/92880c7561a9160aae403d5067742051724fc5e2) - fix: keep reading the frpc output after the share link is up.  Thanks @rtrompier!
+- [#14140](https://github.com/gradio-app/gradio/pull/14140) [`326033d`](https://github.com/gradio-app/gradio/commit/326033df7c9aee640ad67e28047577eabe70c8e7) - Check that the Node SSR server on the reported port is this app's.  Thanks @hysts!
+- [#14145](https://github.com/gradio-app/gradio/pull/14145) [`cb5c0a0`](https://github.com/gradio-app/gradio/commit/cb5c0a0d1c1aedb5830b9e9aaa3fc5b41058415e) - Replace orjson with the patched meteorjson fork.  Thanks @dawoodkhan82!
+- [#14129](https://github.com/gradio-app/gradio/pull/14129) [`cd7056e`](https://github.com/gradio-app/gradio/commit/cd7056eac61b508e67ac59e434f41356388e8aa7) - Fix inputs landing in the wrong parameter next to gr.Header and gr.EventData.  Thanks @hysts!
+
 ## 6.33.0
 
 ### Features

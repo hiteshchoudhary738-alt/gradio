@@ -10,6 +10,7 @@ const port = parseInt(process.env.PORT || "7860", 10);
 const pythonHost = process.env.GRADIO_PYTHON_HOST || "127.0.0.1";
 const pythonPort = parseInt(process.env.GRADIO_PYTHON_PORT || "7861", 10);
 const serverModeEnabled = process.env.GRADIO_SERVER_MODE_ENABLED;
+const isMountedApp = process.env.GRADIO_MOUNTED_APP === "1";
 
 const staticWorkerPorts = process.env.GRADIO_STATIC_WORKER_PORTS
 	? process.env.GRADIO_STATIC_WORKER_PORTS.split(",")
@@ -96,10 +97,18 @@ const server = http.createServer((req, res) => {
 		.trim();
 	const publicHost =
 		req.headers["x-forwarded-host"] || req.headers.host || `${host}:${port}`;
-	req.headers["x-gradio-server"] = pythonTarget;
-	req.headers["x-gradio-port"] = String(pythonPort);
-	req.headers["x-gradio-mounted-path"] = "/";
-	req.headers["x-gradio-original-url"] = `${publicScheme}://${publicHost}`;
+	if (!isMountedApp || !req.headers["x-gradio-server"]) {
+		req.headers["x-gradio-server"] = pythonTarget;
+	}
+	if (!isMountedApp || !req.headers["x-gradio-port"]) {
+		req.headers["x-gradio-port"] = String(pythonPort);
+	}
+	if (!isMountedApp || !req.headers["x-gradio-mounted-path"]) {
+		req.headers["x-gradio-mounted-path"] = "/";
+	}
+	if (!isMountedApp || !req.headers["x-gradio-original-url"]) {
+		req.headers["x-gradio-original-url"] = `${publicScheme}://${publicHost}`;
+	}
 	handler(req, res);
 });
 
